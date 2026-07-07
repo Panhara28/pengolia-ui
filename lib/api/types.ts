@@ -165,6 +165,20 @@ export interface User {
   updated_at: string
 }
 
+export interface CreateUserRequest {
+  email: string
+  full_name: string
+  password: string
+  role: UserRole
+}
+
+export interface UpdateUserRequest {
+  full_name?: string
+  role?: UserRole
+  is_active?: boolean
+  password?: string
+}
+
 export interface AuthLoginRequest {
   email: string
   password: string
@@ -177,9 +191,7 @@ export interface AuthRegisterRequest {
 }
 
 export interface AuthLoginResponse {
-  access_token: string
-  refresh_token: string
-  token_type: string
+  // Tokens are set as httpOnly cookies (Set-Cookie), never included here.
   user: User
 }
 

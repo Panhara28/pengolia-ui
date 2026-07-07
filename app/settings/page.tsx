@@ -4,27 +4,26 @@ import DashboardLayout from '@/app/dashboard-layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ErrorState } from '@/components/common/error-state'
 import { useToast } from '@/components/ui/toast'
+import { useAuth } from '@/hooks/use-auth'
 import { useSettings } from '@/hooks/use-settings'
+import { useUsers } from '@/hooks/use-users'
 import { AlertCircle, Save, X, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { ApiError, ScanDefaultSettings, SecurityScopeSettings } from '@/lib/api/types'
+import type { ApiError, ScanDefaultSettings, SecurityScopeSettings, User, UserRole } from '@/lib/api/types'
 
-interface TeamMember {
-  id: string
-  email: string
-  role: 'Admin' | 'Security Engineer' | 'Developer' | 'Viewer'
-  joinDate: string
-  permissions: string[]
-}
+const ROLES: UserRole[] = ['Admin', 'Security Engineer', 'Developer', 'Viewer']
 
 interface ModalState {
   type: 'add' | 'edit' | null
-  member: TeamMember | null
+  member: User | null
 }
 
 export default function SettingsPage() {
   const { securityScope, scanDefaults, isLoading, error, refetch, saveSecurityScope, saveScanDefaults } =
     useSettings()
+  const { users, isLoading: usersLoading, error: usersError, refetch: refetchUsers, createUser, updateUser } =
+    useUsers()
+  const { user: currentUser } = useAuth()
   const { toast } = useToast()
 
   const [scopeForm, setScopeForm] = useState<SecurityScopeSettings | null>(null)
@@ -40,30 +39,15 @@ export default function SettingsPage() {
   }, [scanDefaults])
 
   const [modalState, setModalState] = useState<ModalState>({ type: null, member: null })
-  const [formData, setFormData] = useState({ email: '', role: 'Developer' })
-  const [selectedPermissions, setSelectedPermissions] = useState<string[]>([])
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([
-    { id: '1', email: 'alice@example.com', role: 'Admin', joinDate: '2024-01-15', permissions: ['create_scan', 'view_reports', 'manage_team', 'delete_scan', 'edit_settings'] },
-    { id: '2', email: 'bob@example.com', role: 'Security Engineer', joinDate: '2024-02-01', permissions: ['create_scan', 'view_reports', 'delete_scan'] },
-    { id: '3', email: 'carol@example.com', role: 'Developer', joinDate: '2024-02-15', permissions: ['view_reports'] },
-  ])
-
-  const permissionsList = [
-    { id: 'create_scan', label: 'Create Scans', description: 'Start new security scans' },
-    { id: 'view_reports', label: 'View Reports', description: 'Access scan findings and reports' },
-    { id: 'edit_scan', label: 'Edit Scans', description: 'Modify scan configurations' },
-    { id: 'delete_scan', label: 'Delete Scans', description: 'Remove scans from history' },
-    { id: 'manage_team', label: 'Manage Team', description: 'Add/remove team members' },
-    { id: 'edit_settings', label: 'Edit Settings', description: 'Modify organization settings' },
-    { id: 'export_data', label: 'Export Data', description: 'Export scan results and reports' },
-  ]
-
-  const rolePermissionDefaults: Record<string, string[]> = {
-    'Admin': ['create_scan', 'view_reports', 'edit_scan', 'delete_scan', 'manage_team', 'edit_settings', 'export_data'],
-    'Security Engineer': ['create_scan', 'view_reports', 'edit_scan', 'delete_scan', 'export_data'],
-    'Developer': ['view_reports', 'export_data'],
-    'Viewer': ['view_reports'],
-  }
+  const [formData, setFormData] = useState({
+    email: '',
+    full_name: '',
+    password: '',
+    role: 'Developer' as UserRole,
+    is_active: true,
+  })
+  const [isSavingMember, setIsSavingMember] = useState(false)
+  const [memberError, setMemberError] = useState<string | null>(null)
 
   const handleSave = async () => {
     if (!scopeForm || !defaultsForm) return
@@ -79,14 +63,14 @@ export default function SettingsPage() {
   }
 
   const openAddModal = () => {
-    setFormData({ email: '', role: 'Developer' })
-    setSelectedPermissions(rolePermissionDefaults['Developer'])
+    setFormData({ email: '', full_name: '', password: '', role: 'Developer', is_active: true })
+    setMemberError(null)
     setModalState({ type: 'add', member: null })
   }
 
-  const openEditModal = (member: TeamMember) => {
-    setFormData({ email: member.email, role: member.role })
-    setSelectedPermissions(member.permissions)
+  const openEditModal = (member: User) => {
+    setFormData({ email: member.email, full_name: member.full_name, password: '', role: member.role, is_active: member.is_active })
+    setMemberError(null)
     setModalState({ type: 'edit', member })
   }
 
@@ -94,43 +78,34 @@ export default function SettingsPage() {
     setModalState({ type: null, member: null })
   }
 
-  const handleRoleChange = (newRole: string) => {
-    setFormData({ ...formData, role: newRole as any })
-    setSelectedPermissions(rolePermissionDefaults[newRole] || [])
-  }
+  const isEditingSelf = modalState.type === 'edit' && modalState.member?.id === currentUser?.id
 
-  const togglePermission = (permissionId: string) => {
-    setSelectedPermissions(prev =>
-      prev.includes(permissionId)
-        ? prev.filter(p => p !== permissionId)
-        : [...prev, permissionId]
-    )
-  }
-
-  const handleSaveTeamMember = () => {
-    if (modalState.type === 'add') {
-      const newMember: TeamMember = {
-        id: Date.now().toString(),
-        email: formData.email,
-        role: formData.role as any,
-        joinDate: new Date().toISOString().split('T')[0],
-        permissions: selectedPermissions,
+  const handleSaveTeamMember = async () => {
+    setIsSavingMember(true)
+    setMemberError(null)
+    try {
+      if (modalState.type === 'add') {
+        await createUser({
+          email: formData.email,
+          full_name: formData.full_name,
+          password: formData.password,
+          role: formData.role,
+        })
+        toast('Team member added')
+      } else if (modalState.type === 'edit' && modalState.member) {
+        await updateUser(modalState.member.id, {
+          full_name: formData.full_name,
+          role: isEditingSelf ? undefined : formData.role,
+          is_active: isEditingSelf ? undefined : formData.is_active,
+        })
+        toast('Team member updated')
       }
-      setTeamMembers([...teamMembers, newMember])
-    } else if (modalState.type === 'edit' && modalState.member) {
-      setTeamMembers(
-        teamMembers.map(m =>
-          m.id === modalState.member?.id
-            ? { ...m, email: formData.email, role: formData.role as any, permissions: selectedPermissions }
-            : m
-        )
-      )
+      closeModal()
+    } catch (err) {
+      setMemberError((err as ApiError).detail ?? 'Failed to save team member')
+    } finally {
+      setIsSavingMember(false)
     }
-    closeModal()
-  }
-
-  const handleDeleteTeamMember = (memberId: string) => {
-    setTeamMembers(teamMembers.filter(m => m.id !== memberId))
   }
 
   return (
@@ -359,22 +334,42 @@ export default function SettingsPage() {
                   </button>
                 </div>
 
-                <div className="space-y-3">
-                  {teamMembers.map(member => (
-                    <div key={member.id} className="flex items-center justify-between p-3 bg-muted rounded-lg">
-                      <div>
-                        <p className="font-bold text-foreground text-sm">{member.email}</p>
-                        <p className="text-xs text-muted-foreground">{member.role} • Joined {member.joinDate} • {member.permissions.length} permissions</p>
+                {usersError ? (
+                  <ErrorState message={usersError.detail} onRetry={refetchUsers} />
+                ) : usersLoading ? (
+                  <div className="space-y-2">
+                    {Array.from({ length: 3 }).map((_, i) => (
+                      <Skeleton key={i} className="h-14" />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {users.map((member) => (
+                      <div key={member.id} className="flex items-center justify-between p-3 bg-muted rounded-lg">
+                        <div>
+                          <p className="font-bold text-foreground text-sm">
+                            {member.full_name}
+                            {member.id === currentUser?.id && (
+                              <span className="ml-2 text-xs text-muted-foreground font-normal">(you)</span>
+                            )}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {member.email} • {member.role} •{' '}
+                            <span className={member.is_active ? 'text-emerald-500' : 'text-destructive'}>
+                              {member.is_active ? 'Active' : 'Inactive'}
+                            </span>
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => openEditModal(member)}
+                          className="px-3 py-1 text-xs border border-border rounded hover:bg-muted/80 transition-colors text-foreground"
+                        >
+                          Edit
+                        </button>
                       </div>
-                      <button
-                        onClick={() => openEditModal(member)}
-                        className="px-3 py-1 text-xs border border-border rounded hover:bg-muted/80 transition-colors text-foreground"
-                      >
-                        Edit
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
 
               {/* Save Button */}
@@ -415,7 +410,12 @@ export default function SettingsPage() {
 
             {/* Modal Content */}
             <div className="p-6 space-y-6">
-              {/* Email & Role */}
+              {memberError && (
+                <div className="px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-lg text-sm text-destructive">
+                  {memberError}
+                </div>
+              )}
+
               <div>
                 <label className="block text-sm font-bold text-foreground mb-2">Email Address</label>
                 <input
@@ -429,52 +429,63 @@ export default function SettingsPage() {
               </div>
 
               <div>
+                <label className="block text-sm font-bold text-foreground mb-2">Full Name</label>
+                <input
+                  type="text"
+                  value={formData.full_name}
+                  onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
+                  className="w-full px-4 py-2 bg-input border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                />
+              </div>
+
+              {modalState.type === 'add' && (
+                <div>
+                  <label className="block text-sm font-bold text-foreground mb-2">Password</label>
+                  <input
+                    type="password"
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    className="w-full px-4 py-2 bg-input border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    placeholder="••••••••"
+                  />
+                </div>
+              )}
+
+              <div>
                 <label className="block text-sm font-bold text-foreground mb-2">Role</label>
                 <select
                   value={formData.role}
-                  onChange={(e) => handleRoleChange(e.target.value)}
-                  className="w-full px-4 py-2 bg-input border border-border rounded-lg text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
+                  onChange={(e) => setFormData({ ...formData, role: e.target.value as UserRole })}
+                  disabled={isEditingSelf}
+                  className="w-full px-4 py-2 bg-input border border-border rounded-lg text-foreground disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-primary/50"
                 >
-                  <option value="Admin">Admin</option>
-                  <option value="Security Engineer">Security Engineer</option>
-                  <option value="Developer">Developer</option>
-                  <option value="Viewer">Viewer</option>
-                </select>
-                <p className="text-xs text-muted-foreground mt-1">Role automatically sets default permissions</p>
-              </div>
-
-              {/* Permissions Section */}
-              <div>
-                <div className="mb-3">
-                  <h3 className="text-sm font-bold text-foreground">Permissions</h3>
-                  <p className="text-xs text-muted-foreground mt-1">Customize specific access levels for this team member</p>
-                </div>
-                <div className="space-y-2 bg-muted/30 border border-border/50 rounded-lg p-4">
-                  {permissionsList.map((permission) => (
-                    <label
-                      key={permission.id}
-                      className="flex items-start gap-3 p-2 hover:bg-muted/50 rounded cursor-pointer transition-colors"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedPermissions.includes(permission.id)}
-                        onChange={() => togglePermission(permission.id)}
-                        className="w-4 h-4 mt-0.5 rounded border-border cursor-pointer accent-primary"
-                      />
-                      <div>
-                        <p className="font-medium text-foreground text-sm">{permission.label}</p>
-                        <p className="text-xs text-muted-foreground">{permission.description}</p>
-                      </div>
-                    </label>
+                  {ROLES.map((role) => (
+                    <option key={role} value={role}>
+                      {role}
+                    </option>
                   ))}
-                </div>
+                </select>
               </div>
 
-              {/* Warning for edit */}
               {modalState.type === 'edit' && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={formData.is_active}
+                    onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                    disabled={isEditingSelf}
+                    className="w-4 h-4 rounded border-border cursor-pointer disabled:opacity-50"
+                  />
+                  <span className="text-foreground font-medium">Active</span>
+                </label>
+              )}
+
+              {isEditingSelf && (
                 <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg flex gap-2 text-sm">
                   <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
-                  <p className="text-muted-foreground">Changes to permissions will apply immediately</p>
+                  <p className="text-muted-foreground">
+                    You can&apos;t change your own role or deactivate your own account.
+                  </p>
                 </div>
               )}
             </div>
@@ -487,22 +498,12 @@ export default function SettingsPage() {
               >
                 Cancel
               </button>
-              {modalState.type === 'edit' && (
-                <button
-                  onClick={() => {
-                    handleDeleteTeamMember(modalState.member!.id)
-                    closeModal()
-                  }}
-                  className="px-4 py-2 border border-red-500/30 bg-red-500/10 text-red-600 rounded-lg font-medium hover:bg-red-500/20 transition-colors text-sm"
-                >
-                  Remove Member
-                </button>
-              )}
               <button
                 onClick={handleSaveTeamMember}
-                className="flex-1 px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 transition-opacity"
+                disabled={isSavingMember}
+                className="flex-1 px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-60"
               >
-                {modalState.type === 'add' ? 'Add Member' : 'Save Changes'}
+                {isSavingMember ? 'Saving…' : modalState.type === 'add' ? 'Add Member' : 'Save Changes'}
               </button>
             </div>
           </div>

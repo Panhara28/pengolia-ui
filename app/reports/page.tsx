@@ -4,17 +4,43 @@ import DashboardLayout from '@/app/dashboard-layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { Pagination } from '@/components/common/pagination'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast'
 import { useReports } from '@/hooks/use-reports'
 import { useScans } from '@/hooks/use-scans'
 import { FileText, Download, Plus, Trash2, X } from 'lucide-react'
-import { useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useState } from 'react'
 import type { ApiError } from '@/lib/api/types'
 
 export default function ReportsPage() {
-  const { reports, isLoading, error, refetch, generateReport, removeReport, downloadReport } = useReports()
+  return (
+    <Suspense fallback={null}>
+      <ReportsPageInner />
+    </Suspense>
+  )
+}
+
+function ReportsPageInner() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const page = Number(searchParams.get('page') ?? '1') || 1
+
+  const { reports, total, pages, pageSize, isLoading, error, refetch, generateReport, removeReport, downloadReport } =
+    useReports({ page })
   const { toast } = useToast()
+
+  const setPage = (nextPage: number) => {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('page', String(nextPage))
+    router.replace(`/reports?${params.toString()}`)
+  }
+
+  useEffect(() => {
+    if (!isLoading && pages >= 1 && page > pages) setPage(pages)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, pages, page])
 
   const [showGenerate, setShowGenerate] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
@@ -147,6 +173,10 @@ export default function ReportsPage() {
           </div>
         ) : (
           <EmptyState title="No reports generated yet" description="Generate a report from a completed scan" icon={FileText} />
+        )}
+
+        {!error && !isLoading && (
+          <Pagination page={page} pages={pages} total={total} pageSize={pageSize} onPageChange={setPage} />
         )}
       </div>
 

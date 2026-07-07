@@ -5,8 +5,10 @@ import { SeverityBadge } from '@/components/ui/badge-severity'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { Pagination } from '@/components/common/pagination'
 import { useToast } from '@/components/ui/toast'
 import { useFindings } from '@/hooks/use-findings'
+import * as findingsApi from '@/lib/api/findings'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useState } from 'react'
 import { ChevronRight, AlertCircle, CheckCircle, ShieldAlert } from 'lucide-react'
@@ -28,10 +30,42 @@ function FindingsPageInner() {
   const searchParams = useSearchParams()
   const severityFilter = (searchParams.get('severity') as FindingSeverity | null) ?? null
   const owaspCategory = searchParams.get('owasp_category') ?? undefined
+  const page = Number(searchParams.get('page') ?? '1') || 1
   const { toast } = useToast()
 
-  const { findings, isLoading, error, refetch, updateFinding, markFixed, markFalsePositive, acceptRisk } =
-    useFindings({ severity: severityFilter ?? undefined, owasp_category: owaspCategory })
+  const {
+    findings,
+    total,
+    pages,
+    pageSize,
+    isLoading,
+    error,
+    refetch,
+    updateFinding,
+    markFixed,
+    markFalsePositive,
+    acceptRisk,
+  } = useFindings({ severity: severityFilter ?? undefined, owasp_category: owaspCategory, page })
+
+  // Severity button counts must reflect the true total per severity, not
+  // just what's on the current page -- fetched via page_size:1 requests
+  // (cheap: we only read `.total` from the paginated envelope, not items).
+  const [severityCounts, setSeverityCounts] = useState<Record<FindingSeverity, number> | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all(
+      SEVERITIES.map((s) =>
+        findingsApi.listFindings({ severity: s, owasp_category: owaspCategory, page_size: 1 }).then((res) => res.total),
+      ),
+    ).then((counts) => {
+      if (cancelled) return
+      setSeverityCounts(Object.fromEntries(SEVERITIES.map((s, i) => [s, counts[i]])) as Record<FindingSeverity, number>)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [owaspCategory])
 
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
@@ -48,8 +82,20 @@ function FindingsPageInner() {
     const params = new URLSearchParams(searchParams.toString())
     if (severity) params.set('severity', severity)
     else params.delete('severity')
+    params.delete('page')
     router.replace(`/findings?${params.toString()}`)
   }
+
+  const setPage = (nextPage: number) => {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('page', String(nextPage))
+    router.replace(`/findings?${params.toString()}`)
+  }
+
+  useEffect(() => {
+    if (!isLoading && pages >= 1 && page > pages) setPage(pages)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, pages, page])
 
   const handleStatusChange = async (status: FindingStatus) => {
     if (!selectedFindingData) return
@@ -126,10 +172,10 @@ function FindingsPageInner() {
                   : 'bg-card border border-border text-foreground hover:border-primary/50'
               }`}
             >
-              All ({findings.length})
+              All ({severityCounts ? Object.values(severityCounts).reduce((a, b) => a + b, 0) : '…'})
             </button>
             {SEVERITIES.map((severity) => {
-              const count = findings.filter((f) => f.severity === severity).length
+              const count = severityCounts?.[severity] ?? '…'
               return (
                 <button
                   key={severity}
@@ -184,6 +230,10 @@ function FindingsPageInner() {
             </div>
           ) : (
             <EmptyState title="No findings found" icon={ShieldAlert} />
+          )}
+
+          {!error && !isLoading && (
+            <Pagination page={page} pages={pages} total={total} pageSize={pageSize} onPageChange={setPage} />
           )}
         </div>
 

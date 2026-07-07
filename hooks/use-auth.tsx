@@ -3,7 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import * as authApi from '@/lib/api/auth'
-import { clearTokens, getAccessToken } from '@/lib/token-storage'
 import type { ApiError, User } from '@/lib/api/types'
 
 interface AuthContextValue {
@@ -24,16 +23,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter()
 
   const refreshCurrentUser = useCallback(async () => {
-    if (!getAccessToken()) {
-      setUser(null)
-      setIsLoading(false)
-      return
-    }
+    // No client-readable token to check first -- the access-token cookie is
+    // httpOnly, so we just ask the backend and treat a 401 as "logged out".
     try {
       const currentUser = await authApi.getCurrentUser()
       setUser(currentUser)
     } catch {
-      clearTokens()
       setUser(null)
     } finally {
       setIsLoading(false)
@@ -64,9 +59,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await authApi.logout()
     } catch {
-      // ignore logout failures, still clear local state
+      // ignore logout failures, still clear local state -- the backend
+      // clears the httpOnly cookies itself via Set-Cookie on this call
     }
-    clearTokens()
     setUser(null)
     router.push('/login')
   }, [router])

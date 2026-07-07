@@ -5,13 +5,14 @@ import { StatusBadge } from '@/components/ui/badge-status'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { Pagination } from '@/components/common/pagination'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast'
 import { useScans } from '@/hooks/use-scans'
 import { Eye, RotateCcw, X, Plus, Zap } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import type { ApiError, ScanStatus } from '@/lib/api/types'
 
 const STATUSES: ScanStatus[] = ['Queued', 'Running', 'Completed', 'Failed', 'Cancelled']
@@ -28,9 +29,11 @@ function ScansPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const statusFilter = (searchParams.get('status') as ScanStatus | null) ?? null
+  const page = Number(searchParams.get('page') ?? '1') || 1
 
-  const { scans, isLoading, error, refetch, cancelScan, rerunScan } = useScans({
+  const { scans, total, pages, pageSize, isLoading, error, refetch, cancelScan, rerunScan } = useScans({
     status_filter: statusFilter ?? undefined,
+    page,
   })
   const { toast } = useToast()
 
@@ -41,8 +44,20 @@ function ScansPageInner() {
     const params = new URLSearchParams(searchParams.toString())
     if (status) params.set('status', status)
     else params.delete('status')
+    params.delete('page')
     router.replace(`/scans?${params.toString()}`)
   }
+
+  const setPage = (nextPage: number) => {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('page', String(nextPage))
+    router.replace(`/scans?${params.toString()}`)
+  }
+
+  useEffect(() => {
+    if (!isLoading && pages >= 1 && page > pages) setPage(pages)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, pages, page])
 
   const formatDuration = (seconds: number | null) => {
     if (!seconds) return '-'
@@ -226,6 +241,10 @@ function ScansPageInner() {
           </div>
         ) : (
           <EmptyState title="No scans found" description="Start a new scan to see it here" icon={Zap} />
+        )}
+
+        {!error && !isLoading && (
+          <Pagination page={page} pages={pages} total={total} pageSize={pageSize} onPageChange={setPage} />
         )}
       </div>
 

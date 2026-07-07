@@ -6,13 +6,15 @@ import { EnvironmentBadge } from '@/components/ui/badge-environment'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/common/empty-state'
 import { ErrorState } from '@/components/common/error-state'
+import { Pagination } from '@/components/common/pagination'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useToast } from '@/components/ui/toast'
+import { useDebouncedValue } from '@/hooks/use-debounced-value'
 import { useProjects } from '@/hooks/use-projects'
 import { Plus, Eye, Zap, Search, Trash2, X } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import type { ApiError, CreateProjectRequest, ProjectEnvironment } from '@/lib/api/types'
 
 const ENVIRONMENTS: ProjectEnvironment[] = ['Local', 'Staging', 'QA', 'Internal']
@@ -28,23 +30,52 @@ export default function ProjectsPage() {
 function ProjectsPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const searchQuery = searchParams.get('search') ?? ''
+  const searchFromUrl = searchParams.get('search') ?? ''
+  const page = Number(searchParams.get('page') ?? '1') || 1
 
-  const { projects, isLoading, error, refetch, createProject, removeProject } = useProjects({
-    search: searchQuery || undefined,
-  })
+  const { projects, total, pages, pageSize, isLoading, error, refetch, createProject, removeProject } =
+    useProjects({ search: searchFromUrl || undefined, page })
   const { toast } = useToast()
 
   const [showCreate, setShowCreate] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  const setSearchQuery = (value: string) => {
+  // Typing updates this immediately (instant, responsive input); the URL
+  // (and therefore the actual API call) only follows 300ms after typing
+  // stops, so fast typists don't fire a request per keystroke.
+  const [searchInput, setSearchInput] = useState(searchFromUrl)
+  const debouncedSearch = useDebouncedValue(searchInput, 300)
+
+  useEffect(() => {
+    if (debouncedSearch === searchFromUrl) return
     const params = new URLSearchParams(searchParams.toString())
-    if (value) params.set('search', value)
+    if (debouncedSearch) params.set('search', debouncedSearch)
     else params.delete('search')
+    params.delete('page')
+    router.replace(`/projects?${params.toString()}`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch])
+
+  // Keep the input in sync if the URL changes some other way (back/forward
+  // navigation, a link with ?search= on it) while the user isn't typing.
+  useEffect(() => {
+    setSearchInput(searchFromUrl)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchFromUrl])
+
+  const setPage = (nextPage: number) => {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('page', String(nextPage))
     router.replace(`/projects?${params.toString()}`)
   }
+
+  // If a delete drops the current page past the new last page, snap back
+  // instead of showing an empty page with a stale "Page N of M" control.
+  useEffect(() => {
+    if (!isLoading && pages >= 1 && page > pages) setPage(pages)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, pages, page])
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -84,8 +115,8 @@ function ProjectsPageInner() {
           <input
             type="text"
             placeholder="Search projects by name or URL..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="w-full pl-10 pr-4 py-2.5 bg-card border border-border rounded-lg text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
           />
         </div>
@@ -150,6 +181,10 @@ function ProjectsPageInner() {
           </div>
         ) : (
           <EmptyState title="No projects found" description="Create a project to get started" icon={Eye} />
+        )}
+
+        {!error && !isLoading && (
+          <Pagination page={page} pages={pages} total={total} pageSize={pageSize} onPageChange={setPage} />
         )}
       </div>
 

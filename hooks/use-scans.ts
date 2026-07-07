@@ -6,27 +6,38 @@ import type { ApiError, CreateScanRequest, Scan, ScanLogEntry, ScanSummary } fro
 
 const ACTIVE_STATUSES: Scan['status'][] = ['Queued', 'Running']
 const POLL_INTERVAL_MS = 4000
+export const SCANS_PAGE_SIZE = 20
 
 export function useScans(params: scansApi.ListScansParams = {}) {
   const [scans, setScans] = useState<Scan[]>([])
+  const [total, setTotal] = useState(0)
+  const [pages, setPages] = useState(1)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<ApiError | null>(null)
 
   const projectId = params.project_id
   const statusFilter = params.status_filter
+  const page = params.page ?? 1
 
   const load = useCallback(async () => {
     setIsLoading(true)
     setError(null)
     try {
-      const res = await scansApi.listScans({ project_id: projectId, status_filter: statusFilter, page_size: 100 })
+      const res = await scansApi.listScans({
+        project_id: projectId,
+        status_filter: statusFilter,
+        page,
+        page_size: SCANS_PAGE_SIZE,
+      })
       setScans(res.items)
+      setTotal(res.total)
+      setPages(res.pages)
     } catch (err) {
       setError(err as ApiError)
     } finally {
       setIsLoading(false)
     }
-  }, [projectId, statusFilter])
+  }, [projectId, statusFilter, page])
 
   useEffect(() => {
     load()
@@ -49,7 +60,19 @@ export function useScans(params: scansApi.ListScansParams = {}) {
     return scansApi.rerunScan(id)
   }, [])
 
-  return { scans, isLoading, error, refetch: load, createScan, cancelScan, rerunScan }
+  return {
+    scans,
+    total,
+    pages,
+    page,
+    pageSize: SCANS_PAGE_SIZE,
+    isLoading,
+    error,
+    refetch: load,
+    createScan,
+    cancelScan,
+    rerunScan,
+  }
 }
 
 export function useScan(id: string | undefined) {

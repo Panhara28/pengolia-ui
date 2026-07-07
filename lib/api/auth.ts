@@ -1,44 +1,37 @@
 import { apiClient } from '@/lib/api/client'
-import {
-  clearTokens,
-  getRefreshToken,
-  setAccessToken,
-  setRefreshToken,
-} from '@/lib/token-storage'
 import type { AuthLoginResponse, AuthRegisterRequest, User } from '@/lib/api/types'
+
+// Tokens are set as httpOnly cookies by the backend (Set-Cookie on the
+// response) -- nothing to read or store in JS. `credentials: 'include'` in
+// lib/api/client.ts is what makes the browser send/receive them.
 
 export async function login(email: string, password: string): Promise<User> {
   const res = await apiClient.post<AuthLoginResponse>('/auth/login', { email, password })
-  setAccessToken(res.access_token)
-  setRefreshToken(res.refresh_token)
   return res.user
 }
 
 export async function register(data: AuthRegisterRequest): Promise<User> {
   const res = await apiClient.post<AuthLoginResponse>('/auth/register', data)
-  setAccessToken(res.access_token)
-  setRefreshToken(res.refresh_token)
   return res.user
 }
 
 export async function refreshToken(): Promise<void> {
-  const refresh_token = getRefreshToken()
-  if (!refresh_token) throw { status: 401, detail: 'No refresh token available' }
-  const res = await apiClient.post<{ access_token: string; refresh_token: string }>('/auth/refresh', {
-    refresh_token,
-  })
-  setAccessToken(res.access_token)
-  setRefreshToken(res.refresh_token)
+  await apiClient.post('/auth/refresh')
 }
 
 export async function getCurrentUser(): Promise<User> {
   return apiClient.get<User>('/auth/me')
 }
 
+export interface UpdateProfileRequest {
+  full_name?: string
+  password?: string
+}
+
+export async function updateProfile(data: UpdateProfileRequest): Promise<User> {
+  return apiClient.patch<User>('/auth/me', data)
+}
+
 export async function logout(): Promise<void> {
-  try {
-    await apiClient.post('/auth/logout')
-  } finally {
-    clearTokens()
-  }
+  await apiClient.post('/auth/logout')
 }
